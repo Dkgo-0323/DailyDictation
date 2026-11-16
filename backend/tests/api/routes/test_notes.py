@@ -1,10 +1,62 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app.core.config import settings
+from app.core.security import create_access_token
 from app.models import Note
+from tests.utils.user import create_random_user
+
+
+@pytest.mark.parametrize("is_superuser", [False, True])
+def test_read_notes(client: TestClient, db: Session, is_superuser: bool) -> None:
+    owner = create_random_user(db)
+    owner.is_superuser = is_superuser
+    other = create_random_user(db)
+    now = datetime.now(UTC)
+    notes = [
+        Note(owner_id=owner.id, title=str(i), created_at=now + timedelta(seconds=i))
+        for i in range(23)
+    ]
+    # Insert out of chronological order to verify sorting before pagination.
+    db.add_all(list(reversed(notes[::2])) + notes[1::2])
+    db.add(Note(owner_id=other.id, title="Private", created_at=now + timedelta(days=1)))
+    db.add(owner)
+    db.commit()
+    headers = {
+        "Authorization": f"Bearer {create_access_token(owner.id, timedelta(minutes=5))}"
+    }
+    url = f"{settings.API_V1_STR}/notes/"
+    expected = [str(note.id) for note in reversed(notes)]
+    for params, expected_ids in (
+        ({}, expected[:20]),
+        ({"skip": 1, "limit": 2}, expected[1:3]),
+        ({"skip": 20, "limit": 20}, expected[20:]),
+        ({"skip": 23, "limit": 20}, []),
+    ):
+        response = client.get(url, headers=headers, params=params)
+        assert response.status_code == 200
+        content = response.json()
+        assert content["count"] == 23
+        assert [note["id"] for note in content["data"]] == expected_ids
+        assert all(note["owner_id"] == str(owner.id) for note in content["data"])
+        assert all("idempotency_key" not in note for note in content["data"])
+
+    empty_owner = create_random_user(db)
+    empty_headers = {
+        "Authorization": f"Bearer {create_access_token(empty_owner.id, timedelta(minutes=5))}"
+    }
+    response = client.get(url, headers=empty_headers)
+    assert response.status_code == 200
+    assert response.json() == {"data": [], "count": 0}
+
+
+def test_read_notes_unauthenticated(client: TestClient) -> None:
+    response = client.get(f"{settings.API_V1_STR}/notes/")
+    assert response.status_code == 401
 
 
 def test_create_note(

@@ -1,17 +1,41 @@
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Header, status
+from fastapi import APIRouter, Header, Query, status
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import select
+from sqlmodel import col, func, select
 
 from app.api.deps import CurrentUser, SessionDep
-from app.models import Note, NoteCreate, NotePublic
+from app.models import Note, NoteCreate, NotePublic, NotesPublic
 
 router = APIRouter(
     prefix="/notes",
     tags=["notes"],
 )
+
+
+@router.get("/", response_model=NotesPublic)
+def read_notes(
+    session: SessionDep,
+    current_user: CurrentUser,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1)] = 20,
+) -> NotesPublic:
+    """Retrieve the current user's notes, including for superusers."""
+    owner_filter = Note.owner_id == current_user.id
+    count = session.exec(
+        select(func.count()).select_from(Note).where(owner_filter)
+    ).one()
+    notes = session.exec(
+        select(Note)
+        .where(owner_filter)
+        .order_by(col(Note.created_at).desc())
+        .offset(skip)
+        .limit(limit)
+    ).all()
+    return NotesPublic(
+        data=[NotePublic.model_validate(note) for note in notes], count=count
+    )
 
 
 @router.post(

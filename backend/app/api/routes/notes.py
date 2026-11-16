@@ -19,7 +19,7 @@ def read_notes(
     session: SessionDep,
     current_user: CurrentUser,
     skip: Annotated[int, Query(ge=0)] = 0,
-    limit: Annotated[int, Query(ge=1)] = 20,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> NotesPublic:
     """Retrieve the current user's notes, including for superusers."""
     owner_filter = Note.owner_id == current_user.id
@@ -29,7 +29,10 @@ def read_notes(
     notes = session.exec(
         select(Note)
         .where(owner_filter)
-        .order_by(col(Note.created_at).desc())
+        .order_by(
+            col(Note.created_at).desc(),
+            col(Note.id).desc(),
+        )
         .offset(skip)
         .limit(limit)
     ).all()

@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Header, Query, status
+from fastapi import APIRouter, Header, HTTPException, Query, status
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, func, select
 
@@ -39,6 +39,23 @@ def read_notes(
     return NotesPublic(
         data=[NotePublic.model_validate(note) for note in notes], count=count
     )
+
+
+@router.get("/{note_id}", response_model=NotePublic)
+def read_note(
+    note_id: uuid.UUID,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> Note:
+    """Retrieve a note owned by the current user."""
+    note = session.exec(
+        select(Note).where(Note.id == note_id, Note.owner_id == current_user.id)
+    ).first()
+    if note is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Note not found"
+        )
+    return note
 
 
 @router.post(

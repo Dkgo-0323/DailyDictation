@@ -68,6 +68,18 @@ $ uv run bash scripts/test.sh
 
 The tests run with Pytest. Modify existing tests or add new ones in `./backend/tests/`.
 
+Each test run creates a separate PostgreSQL database named `app_test_<random UUID>`
+on the server configured by `DATABASE_URL`, applies Alembic migrations, and drops
+only that database when the run finishes. The configured application database is
+not modified. The database account needs permission to create databases and to
+connect to the `postgres` maintenance database. No `.env` changes are required.
+
+To run only the notes integration tests:
+
+```console
+$ uv run bash scripts/test.sh tests/api/routes/test_notes.py -q
+```
+
 If you use GitHub Actions, the tests will run automatically.
 
 ### Test a Running Stack

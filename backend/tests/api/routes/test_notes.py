@@ -59,6 +59,49 @@ def test_read_notes_unauthenticated(client: TestClient) -> None:
     assert response.status_code == 401
 
 
+@pytest.mark.parametrize("is_superuser", [False, True])
+def test_read_note(client: TestClient, db: Session, is_superuser: bool) -> None:
+    owner = create_random_user(db)
+    owner.is_superuser = is_superuser
+    other = create_random_user(db)
+    note = Note(
+        owner_id=owner.id,
+        title="Dictation",
+        content="Private practice notes",
+        idempotency_key=uuid.uuid4(),
+    )
+    other_note = Note(owner_id=other.id, title="Other user's note")
+    db.add_all([owner, note, other_note])
+    db.commit()
+    headers = {
+        "Authorization": f"Bearer {create_access_token(owner.id, timedelta(minutes=5))}"
+    }
+    response = client.get(f"{settings.API_V1_STR}/notes/{note.id}", headers=headers)
+    assert response.status_code == 200
+    content = response.json()
+    assert content["id"] == str(note.id)
+    assert content["owner_id"] == str(owner.id)
+    assert content["title"] == note.title
+    assert content["content"] == note.content
+    assert content["version"] == note.version
+    assert content["created_at"] is not None
+    assert content["updated_at"] is not None
+    assert "idempotency_key" not in content
+
+    for note_id in (uuid.uuid4(), other_note.id):
+        response = client.get(f"{settings.API_V1_STR}/notes/{note_id}", headers=headers)
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Note not found"}
+
+    response = client.get(f"{settings.API_V1_STR}/notes/not-a-uuid", headers=headers)
+    assert response.status_code == 422
+
+
+def test_read_note_unauthenticated(client: TestClient) -> None:
+    response = client.get(f"{settings.API_V1_STR}/notes/{uuid.uuid4()}")
+    assert response.status_code == 401
+
+
 def test_create_note(
     client: TestClient, normal_user_token_headers: dict[str, str], db: Session
 ) -> None:
